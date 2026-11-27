@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sudoku Solver</title>
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#16202b;--muted:#5a6773;--line:#c5ccd4;--thick:#16202b;--cell:#fff;--given:#16202b;--sol:#2f5bea;--bad:#ffd9d9;--accent:#2f5bea}
+@media (prefers-color-scheme:dark){:root{--bg:#0f151c;--card:#18212b;--ink:#e8edf2;--muted:#9aa8b5;--line:#33414f;--thick:#9fb0c2;--cell:#1d2833;--given:#e8edf2;--sol:#8ea9ff;--bad:#5c2630;--accent:#8ea9ff}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:1rem;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",Roboto,Arial,sans-serif}
+.app{background:var(--card);border-radius:18px;padding:1.4rem;width:min(520px,100%);box-shadow:0 8px 30px rgba(0,0,0,.12)}
+h1{margin:0 0 .2rem;font-size:1.7rem}
+.muted{color:var(--muted);margin:0 0 1rem;font-size:.95rem}
+#grid{display:grid;grid-template-columns:repeat(9,1fr);border:3px solid var(--thick);border-radius:6px;overflow:hidden;aspect-ratio:1}
+#grid input{width:100%;height:100%;min-width:0;border:1px solid var(--line);background:var(--cell);color:var(--given);text-align:center;font:600 clamp(1.1rem,5.5vw,1.7rem) inherit;padding:0;caret-color:var(--accent);border-radius:0}
+#grid input:focus{outline:none;background:color-mix(in srgb,var(--accent) 18%,var(--cell))}
+#grid input.sol{color:var(--sol);font-weight:700}
+#grid input.bad{background:var(--bad)}
+#grid input:nth-child(9n+3),#grid input:nth-child(9n+6){border-right:3px solid var(--thick)}
+#grid input:nth-child(n+19):nth-child(-n+27),#grid input:nth-child(n+46):nth-child(-n+54){border-bottom:3px solid var(--thick)}
+.btns{display:flex;flex-wrap:wrap;gap:.6rem;margin:1rem 0 .6rem}
+button{font:600 1rem inherit;border:0;border-radius:10px;padding:.7rem 1.2rem;cursor:pointer;background:var(--line);color:var(--ink)}
+button.main{background:var(--accent);color:#fff;flex:1 1 140px}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#msg{min-height:1.6em;font-weight:600}
+#msg.err{color:#d6455d}#msg.ok{color:#1f9d55}
+details{margin-top:.8rem;color:var(--muted);font-size:.9rem}
+textarea{width:100%;margin-top:.5rem;font:14px/1.4 monospace;padding:.6rem;border-radius:8px;border:1px solid var(--line);background:var(--cell);color:var(--ink)}
+</style>
+</head>
+<body>
+<main class="app">
+  <h1>Sudoku Solver</h1>
+  <p class="muted">Type the numbers you know, then press Solve. Use arrow keys to move around.</p>
+  <div id="grid" role="group" aria-label="Sudoku grid"></div>
+  <div class="btns">
+    <button class="main" id="solve">Solve</button>
+    <button id="example">Example</button>
+    <button id="clear">Clear</button>
+  </div>
+  <div id="msg" role="status" aria-live="polite"></div>
+  <details>
+    <summary>Paste or copy a puzzle as text</summary>
+    <textarea id="txt" rows="3" placeholder="81 characters, use 0 or . for empty cells"></textarea>
+    <div class="btns"><button id="load">Load text</button><button id="copy">Copy current grid</button></div>
+  </details>
+</main>
+
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+var grid=$("grid"),cells=[],msg=$("msg");
+
+// build 81 cells
+for(var i=0;i<81;i++){
+  var c=document.createElement("input");
+  c.type="text";c.inputMode="numeric";c.maxLength=1;c.autocomplete="off";
+  c.setAttribute("aria-label","Row "+(Math.floor(i/9)+1)+" column "+(i%9+1));
+  c.dataset.i=i;
+  c.addEventListener("input",onInput);
+  c.addEventListener("keydown",onKey);
+  c.addEventListener("focus",function(){this.select()});
+  grid.appendChild(c);cells.push(c);
+}
+function onInput(e){
+  var c=e.target,v=c.value.replace(/[^1-9]/g,"");
+  c.value=v;c.classList.remove("sol","bad");clearMsg();
+}
+function onKey(e){
+  var i=+e.target.dataset.i,r=Math.floor(i/9),col=i%9,k=e.key,t=null;
+  if(k==="ArrowUp")r=(r+8)%9;else if(k==="ArrowDown")r=(r+1)%9;
+  else if(k==="ArrowLeft")col=(col+8)%9;else if(k==="ArrowRight")col=(col+1)%9;
+  else if(k==="Backspace"||k==="Delete"){e.target.value="";e.target.classList.remove("sol","bad");return}
+  else return;
+  e.preventDefault();cells[r*9+col].focus();
+}
+function clearMsg(){msg.textContent="";msg.className=""}
+function say(t,cls){msg.textContent=t;msg.className=cls||""}
+function read(){return cells.map(function(c){return +c.value||0})}
+function write(a,markSolved){
+  cells.forEach(function(c,i){
+    c.classList.remove("bad");
+    if(markSolved&&!c.value)c.classList.add("sol");else if(!markSolved)c.classList.remove("sol");
+    c.value=a[i]||"";
+  });
+}
+
+// check the starting numbers for conflicts, return list of bad cells
+function conflicts(a){
+  var bad={};
+  for(var i=0;i<81;i++){
+    if(!a[i])continue;
+    var r=Math.floor(i/9),c=i%9;
+    for(var j=i+1;j<81;j++){
+      if(a[j]!==a[i])continue;
+      var r2=Math.floor(j/9),c2=j%9;
+      if(r===r2||c===c2||(Math.floor(r/3)===Math.floor(r2/3)&&Math.floor(c/3)===Math.floor(c2/3))){bad[i]=1;bad[j]=1}
+    }
+  }
+  return Object.keys(bad).map(Number);
+}
+
+// fast solver: bit masks + always fill the cell with the fewest options first
+function solve(a){
+  var rows=new Array(9).fill(0),cols=new Array(9).fill(0),boxes=new Array(9).fill(0),b=a.slice();
+  var box=function(i){return Math.floor(i/27)*3+Math.floor((i%9)/3)};
+  for(var i=0;i<81;i++)if(b[i]){var m=1<<b[i];rows[Math.floor(i/9)]|=m;cols[i%9]|=m;boxes[box(i)]|=m}
+  function count(x){var n=0;while(x){x&=x-1;n++}return n}
+  function go(){
+    var best=-1,bestMask=0,bestN=10;
+    for(var i=0;i<81;i++){
+      if(b[i])continue;
+      var used=rows[Math.floor(i/9)]|cols[i%9]|boxes[box(i)],free=~used&0x3FE,n=count(free);
+      if(n===0)return false;
+      if(n<bestN){bestN=n;best=i;bestMask=free;if(n===1)break}
+    }
+    if(best<0)return true;
+    var r=Math.floor(best/9),c=best%9,bx=box(best);
+    for(var d=1;d<=9;d++){
+      var m=1<<d;if(!(bestMask&m))continue;
+      b[best]=d;rows[r]|=m;cols[c]|=m;boxes[bx]|=m;
+      if(go())return true;
+      b[best]=0;rows[r]&=~m;cols[c]&=~m;boxes[bx]&=~m;
+    }
+    return false;
+  }
+  return go()?b:null;
+}
+
+$("solve").onclick=function(){
+  cells.forEach(function(c){c.classList.remove("bad","sol")});
+  var a=read(),filled=a.filter(Boolean).length;
+  if(filled===0){say("Enter some numbers first, or press Example.","err");return}
+  var bad=conflicts(a);
+  if(bad.length){bad.forEach(function(i){cells[i].classList.add("bad")});say("Two equal numbers share a row, column or box. Fix the red cells.","err");return}
+  var t=performance.now(),s=solve(a),ms=Math.max(1,Math.round(performance.now()-t));
+  if(!s){say("This puzzle has no solution. Check the numbers you typed.","err");return}
+  write(s,true);
+  say("Solved in "+ms+" ms.","ok");
+};
+$("clear").onclick=function(){write([],false);cells.forEach(function(c){c.classList.remove("sol","bad")});clearMsg();cells[0].focus()};
+$("example").onclick=function(){
+  // a famously hard puzzle
+  load("800000000003600000070090200050007000000045700000100030001000068008500010090000400");
+  say("Example loaded. Press Solve.");
+};
+function load(s){
+  s=s.replace(/[\s|\-+]/g,"").replace(/[.]/g,"0");
+  if(!/^[0-9]{81}$/.test(s)){say("Text must have exactly 81 characters: digits 1-9, and 0 or . for empty.","err");return false}
+  write(s.split("").map(Number),false);return true;
+}
+$("load").onclick=function(){if(load($("txt").value))say("Puzzle loaded. Press Solve.")};
+$("copy").onclick=function(){
+  var s=read().join("");$("txt").value=s;
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(s).then(function(){say("Copied to clipboard.","ok")},function(){say("Text is in the box above. Copy it from there.")})}
+  else say("Text is in the box above. Copy it from there.");
+};
+cells[0].focus();
+})();
+</script>
+</body>
+</html>
